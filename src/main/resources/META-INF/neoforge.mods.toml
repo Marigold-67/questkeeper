@@ -4,9 +4,11 @@ license="GPL-3.0-only"
 
 [[mods]]
 modId="questkeeper"
-version="0.2.2-alpha"
+version="0.2.3-beta.1"
 displayName="Questkeeper"
-description="A manual quest journal and HUD for Solmara roleplay."
+description="A quest journal and customizable HUD for tracking personal, assigned, and shared objectives."
+displayURL="https://github.com/Marigold-67/questkeeper"
+authors="marigold-67"
 
 [[dependencies.questkeeper]]
 modId="neoforge"

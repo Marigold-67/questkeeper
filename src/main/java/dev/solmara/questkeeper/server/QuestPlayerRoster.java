@@ -22,6 +22,7 @@ final class QuestPlayerRoster extends SavedData {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Factory<QuestPlayerRoster> FACTORY = new Factory<>(QuestPlayerRoster::new, QuestPlayerRoster::load);
     private final Map<UUID, String> players = new HashMap<>();
+    private final Map<UUID, Long> lastSeen = new HashMap<>();
     private boolean checkedPlayerSaves;
 
     static QuestPlayerRoster get(MinecraftServer server) {
@@ -30,6 +31,22 @@ final class QuestPlayerRoster extends SavedData {
 
     void remember(UUID id, String account) {
         if (!account.equals(players.put(id, account))) {
+            setDirty();
+        }
+    }
+
+    void seen(UUID id, String account) {
+        remember(id, account);
+        updateLastSeen(id, System.currentTimeMillis());
+    }
+
+    long lastSeen(UUID id) {
+        return lastSeen.getOrDefault(id, 0L);
+    }
+
+    private void updateLastSeen(UUID id, long time) {
+        if (time > lastSeen(id)) {
+            lastSeen.put(id, time);
             setDirty();
         }
     }
@@ -63,9 +80,17 @@ final class QuestPlayerRoster extends SavedData {
             for (var file : files) {
                 String filename = file.getFileName().toString();
                 UUID id = parseId(filename.substring(0, filename.length() - 4));
-                if (id != null && !players.containsKey(id) && Files.isRegularFile(file)) {
+                if (id != null && Files.isRegularFile(file)) {
                     // Stub entries stay visible by UUID until a cached name or a login supplies one.
-                    remember(id, "");
+                    if (!players.containsKey(id)) remember(id, "");
+                    if (lastSeen(id) == 0) {
+                        try {
+                            // A world copy can change the timestamp. A later login supersedes this estimate.
+                            updateLastSeen(id, Math.min(Files.getLastModifiedTime(file).toMillis(), System.currentTimeMillis()));
+                        } catch (IOException unreadableTimestamp) {
+                            // Leave activity unknown and keep the player in the roster.
+                        }
+                    }
                 }
             }
         } catch (NoSuchFileException missing) {
@@ -78,9 +103,14 @@ final class QuestPlayerRoster extends SavedData {
     private static QuestPlayerRoster load(CompoundTag tag, HolderLookup.Provider registries) {
         var roster = new QuestPlayerRoster();
         var records = tag.getCompound("players");
+        var activity = tag.getCompound("lastSeen");
         for (String key : records.getAllKeys()) {
             UUID id = parseId(key);
-            if (id != null) roster.players.put(id, records.getString(key));
+            if (id != null) {
+                roster.players.put(id, records.getString(key));
+                long time = activity.getLong(key);
+                if (time > 0) roster.lastSeen.put(id, time);
+            }
         }
         return roster;
     }
@@ -89,6 +119,9 @@ final class QuestPlayerRoster extends SavedData {
         var records = new CompoundTag();
         players.forEach((id, account) -> records.putString(id.toString(), account));
         tag.put("players", records);
+        var activity = new CompoundTag();
+        lastSeen.forEach((id, time) -> activity.putLong(id.toString(), time));
+        tag.put("lastSeen", activity);
         return tag;
     }
 

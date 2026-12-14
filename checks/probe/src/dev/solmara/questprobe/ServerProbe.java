@@ -42,6 +42,8 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 
 import java.nio.file.Files;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -283,35 +285,57 @@ public final class ServerProbe {
         for (UUID id : List.of(LEGACY_PLAYER, UNNAMED_PLAYER)) {
             NbtIo.writeCompressed(new CompoundTag(), directory.resolve(id + ".dat"));
         }
+        Files.setLastModifiedTime(directory.resolve(LEGACY_PLAYER + ".dat"),
+                FileTime.fromMillis(System.currentTimeMillis() - Duration.ofDays(31).toMillis()));
+        Files.setLastModifiedTime(directory.resolve(UNNAMED_PLAYER + ".dat"),
+                FileTime.fromMillis(System.currentTimeMillis() - Duration.ofDays(7).toMillis()));
         server.getProfileCache().add(new GameProfile(LEGACY_PLAYER, "LegacyGuest"));
         server.getProfileCache().add(new GameProfile(UUID.randomUUID(), "OtherWorld"));
         Peer gm = connect(server, UUID.randomUUID(), "RosterAdmin", peers);
         check(!admin(gm, rosterRequest(1, "")).error().isEmpty(), "Roster requires admin permission");
         server.getPlayerList().op(gm.player.getGameProfile());
         var rows = admin(gm, rosterRequest(2, "")).players();
-        check(rows.contains(new AdminPayloads.PlayerRow(LEGACY_PLAYER, "LegacyGuest"))
-                        && rows.contains(new AdminPayloads.PlayerRow(UNNAMED_PLAYER, UNNAMED_PLAYER.toString()))
+        check(hasPlayer(rows, LEGACY_PLAYER, "LegacyGuest")
+                        && hasPlayer(rows, UNNAMED_PLAYER, UNNAMED_PLAYER.toString())
                         && rows.stream().noneMatch(entry -> entry.label().equals("OtherWorld")),
                 "Roster imports world player saves by cached name or UUID and excludes unrelated cache entries");
-        check(admin(gm, rosterRequest(3, "legacyguest")).players()
-                        .equals(List.of(new AdminPayloads.PlayerRow(LEGACY_PLAYER, "LegacyGuest"))),
+        check(hasPlayer(admin(gm, rosterRequest(3, "legacyguest")).players(), LEGACY_PLAYER, "LegacyGuest"),
                 "Previously offline players can be searched by name");
         Peer visitor = connect(server, JOINED_ONLY, "FirstVisit", peers);
         disconnect(server, visitor, peers);
-        check(admin(gm, rosterRequest(4, "firstvisit")).players()
-                        .equals(List.of(new AdminPayloads.PlayerRow(JOINED_ONLY, "FirstVisit"))),
+        check(hasPlayer(admin(gm, rosterRequest(4, "firstvisit")).players(), JOINED_ONLY, "FirstVisit"),
                 "A player who joins and logs out without quests stays in the roster");
         Peer renamed = connect(server, JOINED_ONLY, "RenamedGuest", peers);
         disconnect(server, renamed, peers);
-        check(admin(gm, rosterRequest(5, "guest")).players().stream()
-                        .anyMatch(entry -> entry.equals(new AdminPayloads.PlayerRow(JOINED_ONLY, "RenamedGuest")))
+        check(hasPlayer(admin(gm, rosterRequest(5, "guest")).players(), JOINED_ONLY, "RenamedGuest")
                         && admin(gm, rosterRequest(6, "firstvisit")).players().isEmpty(),
                 "A returning player's account name updates without a duplicate");
+        var sorted = admin(gm, rosterRequest(7, "", new AdminPayloads.PlayerOptions(AdminPayloads.PlayerSort.LAST_SEEN, false))).players();
+        int firstOffline = (int) sorted.stream().takeWhile(AdminPayloads.PlayerRow::online).count();
+        check(firstOffline > 0 && sorted.get(firstOffline).id().equals(JOINED_ONLY)
+                        && sorted.getLast().id().equals(LEGACY_PLAYER), "Last seen places online players first and orders offline activity");
+        var recent = new AdminPayloads.PlayerOptions(AdminPayloads.PlayerSort.NAME, true);
+        check(admin(gm, rosterRequest(8, "legacyguest", recent)).players().isEmpty()
+                        && hasPlayer(admin(gm, rosterRequest(9, UNNAMED_PLAYER.toString(), recent)).players(),
+                                UNNAMED_PLAYER, UNNAMED_PLAYER.toString()),
+                "30-day filter excludes older visits and works with UUID search");
+        UUID noActivity = UUID.randomUUID();
+        check(!admin(gm, rosterRequest(10, noActivity.toString())).players().isEmpty()
+                        && admin(gm, rosterRequest(11, noActivity.toString(), recent)).players().isEmpty(),
+                "An activity date is required for offline players in the recent filter");
     }
 
     private static AdminPayloads.Request rosterRequest(int ticket, String query) {
+        return rosterRequest(ticket, query, AdminPayloads.PlayerOptions.DEFAULT);
+    }
+
+    private static AdminPayloads.Request rosterRequest(int ticket, String query, AdminPayloads.PlayerOptions options) {
         return new AdminPayloads.Request(ticket, AdminPayloads.Action.PLAYERS, QuestKind.PERSONAL, null, null, 1,
-                query, "", "");
+                query, "", "", null, options);
+    }
+
+    private static boolean hasPlayer(List<AdminPayloads.PlayerRow> rows, UUID id, String label) {
+        return rows.stream().anyMatch(row -> id.equals(row.id()) && label.equals(row.label()));
     }
 
     private static void adminPanel(MinecraftServer server, Peer alice, Peer bob, List<Peer> peers,
@@ -528,8 +552,9 @@ public final class ServerProbe {
         }
         check(bob.last(Change.class).view() == null, "Global removal reaches the other player");
         server.getPlayerList().op(alice.player.getGameProfile());
-        check(admin(alice, rosterRequest(20, "renamedguest")).players()
-                        .equals(List.of(new AdminPayloads.PlayerRow(JOINED_ONLY, "RenamedGuest"))),
+        check(hasPlayer(admin(alice, rosterRequest(20, "renamedguest",
+                        new AdminPayloads.PlayerOptions(AdminPayloads.PlayerSort.LAST_SEEN, true))).players(),
+                        JOINED_ONLY, "RenamedGuest"),
                 "Offline player without quest records or a cached profile remains searchable after restart");
     }
 

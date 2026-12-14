@@ -24,8 +24,15 @@ public final class AdminPayloads {
         PLAYERS, QUESTS, ASSIGN, PUBLISH, PUBLISH_MILESTONE, EDIT, REMOVE, COMPLETE, REOPEN, REORDER
     }
 
+    public enum PlayerSort { NAME, LAST_SEEN }
+
+    public record PlayerOptions(PlayerSort sort, boolean recentOnly) {
+        public static final PlayerOptions DEFAULT = new PlayerOptions(PlayerSort.NAME, false);
+    }
+
     public record Request(int ticket, Action action, QuestKind category, UUID player, UUID quest, int page,
-                          String query, String title, String description, QuestMove move) implements CustomPacketPayload {
+                          String query, String title, String description, QuestMove move,
+                          PlayerOptions playerOptions) implements CustomPacketPayload {
         public static final Type<Request> TYPE = QuestPayloads.type("admin_request");
         public static final StreamCodec<RegistryFriendlyByteBuf, Request> CODEC =
                 StreamCodec.of((buffer, packet) -> packet.write(buffer), Request::read);
@@ -33,6 +40,11 @@ public final class AdminPayloads {
         public Request(int ticket, Action action, QuestKind category, UUID player, UUID quest, int page,
                        String query, String title, String description) {
             this(ticket, action, category, player, quest, page, query, title, description, null);
+        }
+
+        public Request(int ticket, Action action, QuestKind category, UUID player, UUID quest, int page,
+                       String query, String title, String description, QuestMove move) {
+            this(ticket, action, category, player, quest, page, query, title, description, move, PlayerOptions.DEFAULT);
         }
 
         private static Request read(RegistryFriendlyByteBuf buffer) {
@@ -43,8 +55,14 @@ public final class AdminPayloads {
             if (action == Action.REORDER) {
                 return new Request(ticket, action, category, player, null, 1, "", "", "", QuestPayloads.readMove(buffer));
             }
-            return new Request(ticket, action, category, player, readId(buffer), buffer.readVarInt(),
-                    buffer.readUtf(NAME_LIMIT), buffer.readUtf(QuestText.TITLE_LIMIT), buffer.readUtf(QuestText.DESCRIPTION_LIMIT));
+            UUID quest = readId(buffer);
+            int page = buffer.readVarInt();
+            String query = buffer.readUtf(NAME_LIMIT);
+            String title = buffer.readUtf(QuestText.TITLE_LIMIT);
+            String description = buffer.readUtf(QuestText.DESCRIPTION_LIMIT);
+            var options = action == Action.PLAYERS ? new PlayerOptions(buffer.readEnum(PlayerSort.class), buffer.readBoolean())
+                    : PlayerOptions.DEFAULT;
+            return new Request(ticket, action, category, player, quest, page, query, title, description, null, options);
         }
 
         private void write(RegistryFriendlyByteBuf buffer) {
@@ -61,12 +79,16 @@ public final class AdminPayloads {
             buffer.writeUtf(query, NAME_LIMIT);
             buffer.writeUtf(title, QuestText.TITLE_LIMIT);
             buffer.writeUtf(description, QuestText.DESCRIPTION_LIMIT);
+            if (action == Action.PLAYERS) {
+                buffer.writeEnum(playerOptions.sort());
+                buffer.writeBoolean(playerOptions.recentOnly());
+            }
         }
 
         @Override public Type<Request> type() { return TYPE; }
     }
 
-    public record PlayerRow(UUID id, String label) {}
+    public record PlayerRow(UUID id, String label, long lastSeen, boolean online) {}
     public record Response(int ticket, int page, int pages, String error, List<PlayerRow> players,
                            List<QuestView> quests) implements CustomPacketPayload {
         public static final Type<Response> TYPE = QuestPayloads.type("admin_response");
@@ -85,7 +107,7 @@ public final class AdminPayloads {
             int playerCount = count(buffer, PAGE_SIZE);
             List<PlayerRow> players = new ArrayList<>(playerCount);
             for (int i = 0; i < playerCount; i++) {
-                players.add(new PlayerRow(buffer.readUUID(), buffer.readUtf(NAME_LIMIT)));
+                players.add(new PlayerRow(buffer.readUUID(), buffer.readUtf(NAME_LIMIT), buffer.readLong(), buffer.readBoolean()));
             }
             int questCount = count(buffer, QuestKind.MAX_PER_LIST);
             if (playerCount > 0 && questCount > 0) {
@@ -107,6 +129,8 @@ public final class AdminPayloads {
             for (PlayerRow player : players) {
                 buffer.writeUUID(player.id);
                 buffer.writeUtf(player.label, NAME_LIMIT);
+                buffer.writeLong(player.lastSeen);
+                buffer.writeBoolean(player.online);
             }
             buffer.writeVarInt(quests.size());
             for (QuestView quest : quests) {

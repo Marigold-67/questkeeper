@@ -14,7 +14,7 @@ public final class QuestNetwork {
     private QuestNetwork() {}
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        var registrar = event.registrar("3"); // Required on both sides for this protocol.
+        var registrar = event.registrar("4"); // Required on both sides for this protocol.
         registrar.playToServer(QuestPayloads.Request.TYPE, QuestPayloads.Request.CODEC, (payload, context) -> {
             if (context.player() instanceof ServerPlayer player) {
                 QuestServer.request(player, payload);

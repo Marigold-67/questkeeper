@@ -7,6 +7,8 @@ import dev.solmara.questkeeper.model.QuestView;
 import dev.solmara.questkeeper.network.AdminPayloads;
 import dev.solmara.questkeeper.network.AdminPayloads.Action;
 import dev.solmara.questkeeper.network.AdminPayloads.PlayerRow;
+import dev.solmara.questkeeper.network.AdminPayloads.PlayerOptions;
+import dev.solmara.questkeeper.network.AdminPayloads.PlayerSort;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -17,11 +19,16 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 final class AdminScreen extends Screen {
+    private static final DateTimeFormatter LAST_SEEN_FORMAT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
     private final JournalScreen parent;
     private PlayerRow profile;
     private boolean directory = true;
@@ -30,6 +37,8 @@ final class AdminScreen extends Screen {
     private String error = "";
     private boolean requested;
     private boolean loading;
+    private PlayerSort playerSort = PlayerSort.NAME;
+    private boolean recentOnly;
     private int page = 1;
     private int pages = 1;
     private List<PlayerRow> players = List.of();
@@ -38,6 +47,7 @@ final class AdminScreen extends Screen {
     private QuestDescription description;
     private EditBox search;
     private Button previous, next, edit, remove, complete, copy, openProfile;
+    private Button sortButton, filterButton;
     private UUID selected;
     private int detailX, detailWidth;
 
@@ -58,7 +68,7 @@ final class AdminScreen extends Screen {
     private void build() {
         clearWidgets();
         search = null;
-        edit = remove = complete = copy = openProfile = null;
+        edit = remove = complete = copy = openProfile = sortButton = filterButton = null;
         description = null;
         int content = Math.min(570, width - 18);
         int left = (width - content) / 2;
@@ -72,6 +82,18 @@ final class AdminScreen extends Screen {
             search.setValue(query);
             search.setResponder(value -> query = value);
             button("Search", left + content - 69, 42, 69, () -> load(1));
+            sortButton = button(sortLabel(), left, 64, half, () -> {
+                playerSort = playerSort == PlayerSort.NAME ? PlayerSort.LAST_SEEN : PlayerSort.NAME;
+                list.setScrollAmount(0);
+                load(1);
+            });
+            filterButton = button(filterLabel(), left + half + 4, 64, half, () -> {
+                recentOnly = !recentOnly;
+                list.setScrollAmount(0);
+                load(1);
+            });
+            filterButton.setTooltip(Tooltip.create(Component.literal(
+                    "Last 30 days includes online players and players with recent known activity.")));
         } else if (profile != null) {
             int tab = (content - 8) / 3;
             for (QuestKind kind : QuestKind.values()) {
@@ -87,7 +109,7 @@ final class AdminScreen extends Screen {
                             "Players can check off their own milestone. Admins can close it for everyone.")));
         }
 
-        int top = 65;
+        int top = directory ? 87 : 65;
         int bottom = height - 71;
         int listWidth = directory ? content : (content - 8) * 47 / 100;
         list = addRenderableWidget(new EntryList(left, listWidth, top, Math.max(19, bottom - top)));
@@ -146,6 +168,14 @@ final class AdminScreen extends Screen {
 
     private record Control(String label, Runnable click) {}
 
+    private String sortLabel() {
+        return playerSort == PlayerSort.NAME ? "Sort: Name" : "Sort: Last seen";
+    }
+
+    private String filterLabel() {
+        return recentOnly ? "Show: Last 30 days" : "Show: Everyone";
+    }
+
     private Button button(String text, int x, int y, int width, Runnable click) {
         return addRenderableWidget(Button.builder(Component.literal(text), button -> click.run())
                 .bounds(x, y, width, 19).build());
@@ -175,7 +205,8 @@ final class AdminScreen extends Screen {
             return;
         }
         error = "";
-        loading = QuestClient.adminRequest(directory ? Action.PLAYERS : Action.QUESTS, category,
+        loading = directory ? QuestClient.adminPlayers(requestedPage, query, new PlayerOptions(playerSort, recentOnly), this::loaded)
+                : QuestClient.adminRequest(Action.QUESTS, category,
                 profile == null ? null : profile.id(), null, requestedPage, query, null, this::loaded);
         if (!loading) {
             error = "Questkeeper is unavailable.";
@@ -209,6 +240,11 @@ final class AdminScreen extends Screen {
     }
 
     private void updateControls() {
+        if (sortButton != null) {
+            sortButton.active = filterButton.active = !loading;
+            sortButton.setMessage(Component.literal(sortLabel()));
+            filterButton.setMessage(Component.literal(filterLabel()));
+        }
         previous.active = !loading && page > 1;
         next.active = !loading && page < pages;
         QuestView quest = selectedQuest();
@@ -366,8 +402,18 @@ final class AdminScreen extends Screen {
                            int mouseX, int mouseY, boolean hovered, float delta) {
             int color = quest != null && (quest.milestone() && profile != null ? quest.completed() : quest.finished())
                     ? 0xffb0b0b0 : 0xffeeeeee;
-            graphics.drawString(font, GuiText.fit(font, label(), width - 6 - list.handleWidth(this)), left + 3, top + 5, color);
-            if (hovered) setTooltipForNextRenderPass(Component.literal(label() + "\n" + id()));
+            String activity = player == null ? "" : player.online() ? "Online"
+                    : player.lastSeen() <= 0 ? "Last seen unknown"
+                    : LAST_SEEN_FORMAT.format(Instant.ofEpochMilli(player.lastSeen()));
+            int activityWidth = player == null ? 0 : font.width(activity) + 10;
+            graphics.drawString(font, GuiText.fit(font, label(), width - 6 - list.handleWidth(this) - activityWidth),
+                    left + 3, top + 5, color);
+            if (player != null) {
+                graphics.drawString(font, activity, left + width - activityWidth + 5, top + 5,
+                        player.online() ? 0xff9ed896 : 0xffb5c8e5);
+            }
+            if (hovered) setTooltipForNextRenderPass(Component.literal(label()
+                    + (activity.isEmpty() ? "" : "\n" + activity) + "\n" + id()));
         }
 
         @Override public Component getNarration() { return Component.literal(label()); }

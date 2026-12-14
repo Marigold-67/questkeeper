@@ -55,6 +55,8 @@ public final class ClientProbe {
             String auditMode = System.getProperty("questprobe.guiAudit", "");
             if (auditMode.equals("upgrade")) {
                 if (WorldAudit.upgrade(client)) finish(client, true);
+            } else if (auditMode.equals("beta-network") || auditMode.equals("beta-upgrade")) {
+                testBetaUpgrade(client, auditMode.equals("beta-network"));
             } else if (auditMode.equals("rp-commands")) {
                 if (rpCommands.tick(client)) finish(client, true);
             } else if (auditMode.equals("admin")) {
@@ -100,6 +102,36 @@ public final class ClientProbe {
             next();
         } else if (step == 1 && screen(client, "JournalScreen") && button(client.screen, "Add Quest").active) {
             System.out.println("PASS Journal opens and syncs inside the copied modpack");
+            finish(client, true);
+        }
+    }
+
+    private void testBetaUpgrade(Minecraft client, boolean dedicated) throws Exception {
+        if (step == 0 && (boolean) WorldAudit.journal("ready")) {
+            if (dedicated) {
+                if (client.getConnection().getOnlinePlayers().size() < 2) return;
+                check(client.getSingleplayerServer() == null, "Two independent clients joined the dedicated server over TCP");
+            }
+            boolean owner = client.player.getGameProfile().getName().equals("QuestProbe");
+            var quests = WorldAudit.quests();
+            var globals = quests.stream().filter(quest -> quest.kind().name().equals("GLOBAL")).toList();
+            check(globals.size() == 14 && globals.getLast().title().equals("ScrollQuest0"),
+                    "Alpha global definitions and order survived the upgrade");
+            var milestone = globals.getFirst();
+            check(milestone.title().equals("Find the Cure") && milestone.milestone()
+                    && milestone.sharedCompleted() && milestone.completed() == owner,
+                    "The Alpha milestone retains shared completion and the original player's checkmark");
+            var privateTitles = quests.stream().filter(quest -> !quest.kind().name().equals("GLOBAL"))
+                    .map(dev.solmara.questkeeper.model.QuestView::title).toList();
+            check(privateTitles.equals(owner ? List.of("PersonalOne", "PersonalTwo", "AssignedOne", "AssignedTwo") : List.of()),
+                    "Alpha personal and assigned quests retain order and recipient privacy");
+            client.getConnection().sendCommand("questkeeper");
+            next();
+        } else if (step == 1 && screen(client, "JournalScreen") && button(client.screen, "Add Quest").active) {
+            check(true, "Journal opens and syncs from the server");
+            if (dedicated) next();
+            else finish(client, true);
+        } else if (step == 2 && ticks >= 60) {
             finish(client, true);
         }
     }

@@ -67,13 +67,14 @@ public final class QuestServer {
 
     private static void login(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
-            QuestPlayerRoster.get(player.getServer()).remember(player.getUUID(), player.getGameProfile().getName());
+            QuestPlayerRoster.get(player.getServer()).seen(player.getUUID(), player.getGameProfile().getName());
             sendJournal(player, false);
         }
     }
 
     private static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
+            QuestPlayerRoster.get(player.getServer()).seen(player.getUUID(), player.getGameProfile().getName());
             REQUESTS.remove(player.getUUID());
         }
     }

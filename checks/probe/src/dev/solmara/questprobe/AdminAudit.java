@@ -225,24 +225,32 @@ final class AdminAudit {
             }
             case 23 -> {
                 if (!named(screen, "AdminScreen") || rows(screen) == 0) return false;
-                selectFirst(screen);
-                click(screen, button(screen, "Open Profile"));
+                click(screen, button(screen, "Sort: Name"));
             }
             case 24 -> {
-                if (rows(screen) != 2) return false;
-                swapFirstTwo(screen);
+                if (!button(screen, "Sort: Last seen").active) return false;
+                click(screen, button(screen, "Show: Everyone"));
             }
             case 25 -> {
-                if (!titles(QuestKind.PERSONAL).equals(List.of("PersonalOne", "PersonalTwo"))
-                        || !button(screen, "Edit").active) return false;
-                check(true, "Admin can drag the personal quests in a player profile");
-                click(screen, button(screen, "Assigned"));
+                if (!button(screen, "Show: Last 30 days").active) return false;
+                selectFirst(screen);
+                click(screen, button(screen, "Open Profile"));
             }
             case 26 -> {
                 if (rows(screen) != 2) return false;
                 swapFirstTwo(screen);
             }
             case 27 -> {
+                if (!titles(QuestKind.PERSONAL).equals(List.of("PersonalOne", "PersonalTwo"))
+                        || !button(screen, "Edit").active) return false;
+                check(true, "Admin can drag the personal quests in a player profile");
+                click(screen, button(screen, "Assigned"));
+            }
+            case 28 -> {
+                if (rows(screen) != 2) return false;
+                swapFirstTwo(screen);
+            }
+            case 29 -> {
                 if (!titles(QuestKind.ASSIGNED).equals(List.of("AssignedOne", "AssignedTwo"))) return false;
                 check(true, "Admin can drag the assigned quests in a player profile");
                 return true;

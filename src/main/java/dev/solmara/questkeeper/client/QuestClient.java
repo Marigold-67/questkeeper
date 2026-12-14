@@ -72,6 +72,18 @@ public final class QuestClient {
     static boolean adminRequest(AdminPayloads.Action action, QuestKind category, UUID player, UUID quest, int page,
                                 String query, QuestText text, QuestMove move,
                                 Consumer<AdminPayloads.Response> callback) {
+        return sendAdmin(ticket -> new AdminPayloads.Request(ticket, action, category, player, quest, page,
+                query, text == null ? "" : text.title(), text == null ? "" : text.description(), move), callback);
+    }
+
+    static boolean adminPlayers(int page, String query, AdminPayloads.PlayerOptions options,
+                                Consumer<AdminPayloads.Response> callback) {
+        return sendAdmin(ticket -> new AdminPayloads.Request(ticket, AdminPayloads.Action.PLAYERS, QuestKind.PERSONAL,
+                null, null, page, query, "", "", null, options), callback);
+    }
+
+    private static boolean sendAdmin(java.util.function.IntFunction<AdminPayloads.Request> request,
+                                     Consumer<AdminPayloads.Response> callback) {
         if (!connected()) {
             return false;
         }
@@ -79,8 +91,7 @@ public final class QuestClient {
             adminTicket++;
         }
         adminReply = callback;
-        PacketDistributor.sendToServer(new AdminPayloads.Request(adminTicket, action, category, player, quest, page,
-                query, text == null ? "" : text.title(), text == null ? "" : text.description(), move));
+        PacketDistributor.sendToServer(request.apply(adminTicket));
         return true;
     }
 

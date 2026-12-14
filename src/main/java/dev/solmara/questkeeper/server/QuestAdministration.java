@@ -5,12 +5,14 @@ import dev.solmara.questkeeper.model.QuestText;
 import dev.solmara.questkeeper.network.AdminPayloads;
 import dev.solmara.questkeeper.network.AdminPayloads.Action;
 import dev.solmara.questkeeper.network.AdminPayloads.PlayerRow;
+import dev.solmara.questkeeper.network.AdminPayloads.PlayerSort;
 import dev.solmara.questkeeper.network.AdminPayloads.Request;
 import dev.solmara.questkeeper.network.AdminPayloads.Response;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -20,6 +22,11 @@ import java.util.UUID;
 
 /** Builds permission-gated pages independently from a player's own journal. */
 final class QuestAdministration {
+    private static final long RECENT_WINDOW = Duration.ofDays(30).toMillis();
+    private static final Comparator<PlayerRow> BY_NAME =
+            Comparator.comparing(PlayerRow::label, String.CASE_INSENSITIVE_ORDER).thenComparing(PlayerRow::id);
+    private static final Comparator<PlayerRow> BY_ACTIVITY = Comparator.comparing(PlayerRow::online).reversed()
+            .thenComparing(Comparator.comparingLong(PlayerRow::lastSeen).reversed()).thenComparing(BY_NAME);
     private QuestAdministration() {}
 
     static Response handle(ServerPlayer actor, QuestService service, Request request) throws IOException {
@@ -89,21 +96,26 @@ final class QuestAdministration {
         var known = new HashSet<>(service.profileOwners());
         var roster = QuestPlayerRoster.get(server);
         known.addAll(roster.members(server));
+        long cutoff = System.currentTimeMillis() - RECENT_WINDOW;
+        var options = request.playerOptions();
         var matching = new ArrayList<PlayerRow>();
         for (var player : CommandPlayers.online(server)) {
             known.remove(player.id());
             String label = player.nickname() == null ? player.account()
                     : player.account() + " (" + player.nickname() + ")";
-            addIfMatching(matching, player.id(), label, query);
+            addIfMatching(matching, player.id(), label, roster.lastSeen(player.id()), true, query);
         }
         UUID exact = parseUuid(query);
         if (exact != null && server.getPlayerList().getPlayer(exact) == null) {
             known.add(exact);
         }
         for (UUID id : known) {
-            addIfMatching(matching, id, roster.label(server, id), query);
+            long lastSeen = roster.lastSeen(id);
+            if (!options.recentOnly() || lastSeen >= cutoff) {
+                addIfMatching(matching, id, roster.label(server, id), lastSeen, false, query);
+            }
         }
-        matching.sort(Comparator.comparing(PlayerRow::label, String.CASE_INSENSITIVE_ORDER).thenComparing(PlayerRow::id));
+        matching.sort(options.sort() == PlayerSort.LAST_SEEN ? BY_ACTIVITY : BY_NAME);
         int size = AdminPayloads.PAGE_SIZE;
         int pages = pages(matching.size(), size);
         int page = Math.clamp(request.page(), 1, pages);
@@ -119,13 +131,14 @@ final class QuestAdministration {
         }
     }
 
-    private static void addIfMatching(List<PlayerRow> matches, UUID id, String label, String query) {
+    private static void addIfMatching(List<PlayerRow> matches, UUID id, String label, long lastSeen, boolean online,
+                                      String query) {
         if (label.toLowerCase(Locale.ROOT).contains(query) || id.toString().startsWith(query)) {
             int limit = Math.min(label.length(), AdminPayloads.NAME_LIMIT);
             if (limit > 0 && Character.isHighSurrogate(label.charAt(limit - 1))) {
                 limit--;
             }
-            matches.add(new PlayerRow(id, label.substring(0, limit)));
+            matches.add(new PlayerRow(id, label.substring(0, limit), lastSeen, online));
         }
     }
 

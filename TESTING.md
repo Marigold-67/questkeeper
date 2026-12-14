@@ -1,5 +1,34 @@
 # Questkeeper verification
 
+## 0.2.3-beta.1 release verification
+
+The Beta adds admin player-list sorting and a rolling 30-day activity filter. The installation tests used Minecraft 1.21.1 and Microsoft OpenJDK 21.0.7 on Windows. The test worlds and modpack were isolated copies.
+
+| Area | Result |
+|---|---|
+| Dedicated startup and restart | Passed on NeoForge 21.1.250 and 21.1.268. The probes verified that dedicated startup loaded no Questkeeper client classes. |
+| Admin roster | Both dedicated probes verified saved-player discovery, name changes by UUID, visitors without quests, exclusion of profile-cache-only records, and admin permissions. Online players sort first. The recent filter includes a 7-day-old visitor, excludes a 31-day-old visitor and an unknown date, and works with UUID search. A recently active offline visitor with no quests remains visible after a restart. |
+| Dedicated multiplayer | On both 21.1.250 and 21.1.268, two independent graphical clients connected over localhost TCP. Each opened a synchronized journal. Both received the shared Global/Milestone state and only the owner received the private lists and original milestone checkmark. The test copy used offline-mode UUIDs and the quest file kept all records through shutdown. |
+| Player journal and HUD | The 21.1.250 graphical audit covered creation, editing, deletion, checkmarks, hide/show per quest, both movable panels, width, scale, color, opacity, game input, and persistence after restarting Minecraft. |
+| Admin GUI and ordering | The 21.1.268 graphical audit exercised both new player-list controls, player-profile management, assignment edits and removal, formatting controls, draggable scrollbars, and reordering in all three quest categories. It confirmed the normal Global has no player checkbox and a Milestone retains its personal checkbox. |
+| Modpack and nicknames | The Beta launched and opened a synchronized journal in an isolated copy of the previously tested modpack on 21.1.268. A separate 21.1.268 probe with RpEssentials verified that the client could select a nickname suggestion and assign a multi-word quest. |
+| Save and file compatibility | A byte-for-byte copy of a real 0.2.2-alpha quest save loaded on 21.1.268 with entries, order, and progress intact. The saved milestone's shared completion and the original player's checkmark both appeared in the journal. The original-format roster retained its existing account name and recorded both Beta client visits in the separate TCP test. |
+| Data protection | The model and storage suites passed, including 12,967 storage assertions. They cover permissions, text and capacity limits, old data formats, 30 corrupt or unsupported file cases, failed writes, rollback, and 3,600 randomized operations with periodic reload. The HUD preference audit also passed. |
+
+### Compatibility and limits
+
+- Both sides of a multiplayer connection require the Beta. It uses network protocol 4. The alpha uses protocol 3.
+- Older saved-player dates are estimates based on file modification times. An offline player with no recorded date stays visible under **Everyone**.
+- The live Solmara server and world, Linux deployment, Microsoft-authenticated multiplayer across separate machines, and the Intel Iris 6100 Mac remain unverified. CurseForge approval, app listing, and export require checking after upload.
+
+### Build and distribution
+
+The release JAR was compiled with JDK 21 against cached Minecraft 1.21.1 and NeoForge 21.1.250 libraries using the included offline builder. The Gradle wrapper is included for ordinary development. Gradle 8.10.2 started from a checksum-verified distribution, but Gradle could not resolve the ModDevGradle plugin in this environment. The plugin metadata was available from NeoForge's Maven repository.
+
+The JAR and source ZIP passed archive integrity checks. The version and GPL-3.0-only metadata match the release, and the JAR contains the same complete LICENSE and COPYRIGHT files as the source. A rebuild from the extracted source ZIP produces the identical JAR.
+
+Release JAR SHA-256 `ea1c0faf78138d76c0b8d0a75181d1e561454ddd5cb2a3b907b23ad75d261b6d`.
+
 ## 0.2.2-alpha admin player roster
 
 - The dedicated fixture reproduced the missing offline entries on 0.2.1-alpha. On 0.2.2-alpha, the same search showed previously saved players with and without cached account names. A cached account from outside the world was excluded.

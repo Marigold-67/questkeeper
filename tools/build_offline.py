@@ -10,7 +10,7 @@ import zipfile
 
 
 VERSION = "neoforge-21.1.250"
-OUTPUT = "questkeeper-1.21.1-0.2.2-alpha.jar"
+OUTPUT = "questkeeper-1.21.1-0.2.3-beta.1.jar"
 PROJECT = Path(__file__).resolve().parents[1]
 
 
@@ -26,9 +26,9 @@ def launcher_libraries(install, version):
     return libraries
 
 
-def compile_classpath(install):
+def compile_classpath(install, version=VERSION):
     libraries = install / "libraries"
-    neo = libraries / f"net/neoforged/neoforge/21.1.250/{VERSION}"
+    neo = libraries / f"net/neoforged/neoforge/{version.removeprefix('neoforge-')}/{version}"
     minecraft = libraries / "net/minecraft/client/1.21.1-20240808.144430"
     primary = [
         neo.with_name(neo.name + "-client.jar"),
@@ -38,7 +38,7 @@ def compile_classpath(install):
     for jar in primary:
         if not jar.is_file():
             raise FileNotFoundError(f"Required cached library is missing: {jar}")
-    return primary + [jar for jar in launcher_libraries(install, VERSION).values() if jar.is_file()]
+    return primary + [jar for jar in launcher_libraries(install, version).values() if jar.is_file()]
 
 
 def write_args(path, arguments):

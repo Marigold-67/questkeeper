@@ -1,4 +1,4 @@
-"""Run the model checks and isolated Minecraft probes with local 1.21.1 / 21.1.250 caches."""
+"""Run the model checks and isolated Minecraft probes using locally cached Minecraft and NeoForge."""
 
 import argparse
 import json
@@ -42,7 +42,7 @@ def seed_capacity(world):
 
 
 class Checks:
-    def __init__(self, install, java_home, directory, jar=None):
+    def __init__(self, install, java_home, directory, jar=None, neo_version="21.1.250"):
         self.install = install
         self.java = java_home / "bin" / ("java.exe" if os.name == "nt" else "java")
         self.javac = java_home / "bin" / ("javac.exe" if os.name == "nt" else "javac")
@@ -51,9 +51,10 @@ class Checks:
         artifact = jar or PROJECT / "build" / "libs" / OUTPUT
         self.jar = directory / artifact.name
         shutil.copy2(artifact, self.jar)
-        self.neo = version(install, VERSION)
-        self.libraries = launcher_libraries(install, VERSION)
-        self.classpath = [self.jar, *compile_classpath(install)]
+        self.version = f"neoforge-{neo_version}"
+        self.neo = version(install, self.version)
+        self.libraries = launcher_libraries(install, self.version)
+        self.classpath = [self.jar, *compile_classpath(install, self.version)]
 
     def compile(self, source, out):
         out.mkdir(parents=True, exist_ok=True)
@@ -106,7 +107,7 @@ class Checks:
     def jvm(self, libraries):
         values = {
             "${library_directory}": libraries.as_posix(),
-            "${version_name}": VERSION,
+            "${version_name}": self.version,
             "${classpath_separator}": os.pathsep,
         }
         jvm = []
@@ -159,15 +160,14 @@ class Checks:
         for restart in ([False] if corrupt or soak_seconds else [False, True]):
             tag = ("dedicated-corrupt" if corrupt else "dedicated-soak" if soak_seconds
                    else "dedicated-restart" if restart else "dedicated")
+            game = [arg if arg != "forgeclient" else "forgeserver" for arg in self.neo["arguments"]["game"]]
             args = ["-Xmx1500m", "-Dio.netty.eventLoopThreads=4",
                     f"-Xlog:class+load=info:file={tag}-classes.log",
                     f"-Dquestprobe.restart={str(restart).lower()}", f"-Dquestprobe.noTcp={str(no_tcp).lower()}",
                     f"-Dquestprobe.corrupt={str(corrupt).lower()}",
                     f"-Dquestprobe.soakSeconds={soak_seconds}",
                     *jvm, "-classpath", os.pathsep.join(cp), self.neo["mainClass"],
-                    "--launchTarget", "forgeserver", "--fml.neoForgeVersion", "21.1.250",
-                    "--fml.fmlVersion", "4.0.44", "--fml.mcVersion", "1.21.1",
-                    "--fml.neoFormVersion", "20240808.144430", "--nogui"]
+                    *game, "--nogui"]
             self.launch(run, tag, args, "QUESTKEEPER_DEDICATED_PASSED", timeout=soak_seconds + 160)
             if not restart and not corrupt and not soak_seconds and "]: Assigned description" not in (self.root / f"{tag}.log").read_text(
                     encoding="utf-8", errors="replace"):
@@ -201,7 +201,7 @@ class Checks:
         target = run / "saves" / "questprobe"
         if not target.exists():
             exclusions = ["session.lock", "playerdata", "stats", "advancements"]
-            if gui_audit != "upgrade":
+            if gui_audit not in ("upgrade", "beta-upgrade"):
                 exclusions.append("questkeeper.json")
             shutil.copytree(seed, target, ignore=shutil.ignore_patterns(*exclusions))
             if gui_audit == "capacity":
@@ -217,7 +217,7 @@ class Checks:
         )
         jvm, modules = self.jvm(self.install / "libraries")
         cp = [jar.as_posix() for jar in self.libraries.values() if jar.is_file() and jar.as_posix() not in modules]
-        cp.append((self.install / f"versions/{VERSION}/{VERSION}.jar").as_posix())
+        cp.append((self.install / f"versions/{self.version}/{self.version}.jar").as_posix())
         for restart in ([False] if pack_mods or gui_audit else [False, True]):
             tag = "client-pack" if pack_mods else "client-restart" if restart else "client"
             args = ["-Xmx8G" if pack_mods else "-Xmx2G",
@@ -227,7 +227,7 @@ class Checks:
                     f"-Dquestprobe.guiAudit={gui_audit or ''}",
                     "-Djava.library.path=" + natives.as_posix(), "-classpath", os.pathsep.join(cp),
                     *jvm, self.neo["mainClass"], *self.neo["arguments"]["game"], "--gameDir", run,
-                    "--username", "QuestProbe", "--version", VERSION, "--uuid", TEST_PLAYER,
+                    "--username", "QuestProbe", "--version", self.version, "--uuid", TEST_PLAYER,
                     "--accessToken", "0", "--userType", "legacy", "--assetsDir", self.install / "assets",
                     "--assetIndex", version(self.install, "1.21.1")["assetIndex"]["id"],
                     "--quickPlaySingleplayer", "questprobe", "--width", "760", "--height", "540"]
@@ -248,11 +248,12 @@ def main():
     parser.add_argument("--benchmark", action="store_true")
     parser.add_argument("--hud-preferences", action="store_true")
     parser.add_argument("--jar", type=Path)
+    parser.add_argument("--neoforge", default="21.1.250")
     parser.add_argument("--server-libraries", type=Path)
     parser.add_argument("--client-world-seed", type=Path)
     parser.add_argument("--gui-audit",
                           choices=("baseline", "release", "rate-limit", "worlds", "write-failure", "upgrade", "capacity", "admin",
-                                 "rp-commands"))
+                                   "rp-commands", "beta-upgrade"))
     parser.add_argument("--client-pack-mods", type=Path)
     parser.add_argument("--pack-exclude-prefix", action="append", default=[])
     parser.add_argument("--pack-control", action="store_true")
@@ -261,7 +262,7 @@ def main():
     parser.add_argument("--server-soak-seconds", type=int, default=0)
     args = parser.parse_args()
     checks = Checks(args.minecraft_install.resolve(), args.java_home.resolve(), args.directory.resolve(),
-                    args.jar.resolve() if args.jar else None)
+                    args.jar.resolve() if args.jar else None, args.neoforge)
     if args.model:
         checks.model()
     if args.storage_audit or args.reproduce_storage:
